@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Meu Jogo 3D - Max Steel</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #111; touch-action: none; font-family: sans-serif; }
+        canvas { display: block; width: 100%; height: 100%; }
+        
+        /* --- ESTILO DO JOYSTICK VIRTUAL --- */
+        #joystick-zone {
+            position: absolute; bottom: 40px; left: 40px;
+            width: 120px; height: 120px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(0, 255, 255, 0.4);
+            border-radius: 50%;
+            pointer-events: none; /* Deixa o toque passar para o body */
+        }
+        #joystick-stick {
+            position: absolute; top: 35px; left: 35px;
+            width: 50px; height: 50px;
+            background: rgba(0, 255, 255, 0.6);
+            border-radius: 50%;
+            box-shadow: 0 0 10px #00ffff;
+            transition: transform 0.05s;
+            pointer-events: none;
+        }
+        
+        /* Aviso de tela */
+        #info {
+            position: absolute; top: 10px; width: 100%; text-align: center;
+            color: #00ffff; font-size: 14px; text-shadow: 0 0 5px #000;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">Esq: Andar | Dir: Girar Câmera</div>
+    <div id="joystick-zone"><div id="joystick-stick"></div></div>
+
+    <!-- Three.js Global (compatível com WebCode) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        // ========== 1. CENA, CÂMERA, RENDERER ==========
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 50, 150);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // ========== 2. LUZES ==========
+        const ambient = new THREE.AmbientLight(0x404060, 1.2);
+        scene.add(ambient);
+
+        const sun = new THREE.DirectionalLight(0xffeedd, 1.0);
+        sun.position.set(30, 50, 20);
+        sun.castShadow = true;
+        sun.shadow.mapSize.width = 1024;
+        sun.shadow.mapSize.height = 1024;
+        sun.shadow.camera.left = -60;
+        sun.shadow.camera.right = 60;
+        sun.shadow.camera.top = 60;
+        sun.shadow.camera.bottom = -60;
+        scene.add(sun);
+
+        // ========== 3. MAPA (Casas, Prédios, etc) ==========
+        const ground = new THREE.Mesh(
+            new THREE.PlaneGeometry(200, 200),
+            new THREE.MeshStandardMaterial({ color: 0x3a5a3a, roughness: 0.9 })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        for (let i = -80; i <= 80; i += 20) {
+            const road = new THREE.Mesh(
+                new THREE.PlaneGeometry(200, 6),
+                new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 1 })
+            );
+            road.rotation.x = -Math.PI / 2;
+            road.position.set(0, 0.01, i);
+            road.receiveShadow = true;
+            scene.add(road);
+        }
+
+        function criarCasa(x, z) {
+            const casa = new THREE.Group();
+            const paredes = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 6), new THREE.MeshStandardMaterial({ color: 0xd4a574, roughness: 0.8 }));
+            paredes.position.y = 2.5; paredes.castShadow = true; paredes.receiveShadow = true; casa.add(paredes);
+            
+            const telhado = new THREE.Mesh(new THREE.ConeGeometry(6, 3, 4), new THREE.MeshStandardMaterial({ color: 0x8b4513 }));
+            telhado.position.y = 6.5; telhado.rotation.y = Math.PI / 4; telhado.castShadow = true; casa.add(telhado);
+            
+            const porta = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3, 0.2), new THREE.MeshStandardMaterial({ color: 0x5a3a1a }));
+            porta.position.set(0, 1.5, 3.1); casa.add(porta);
+            
+            const janelaMat = new THREE.MeshStandardMaterial({ color: 0xffffaa, emissive: 0xffee88, emissiveIntensity: 0.8 });
+            const j1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.1), janelaMat);
+            j1.position.set(-2.5, 3.5, 3.1); casa.add(j1);
+            const j2 = j1.clone(); j2.position.set(2.5, 3.5, 3.1); casa.add(j2);
+
+            casa.position.set(x, 0, z); scene.add(casa);
+        }
+
+        function criarPredio(x, z, altura) {
+            const predio = new THREE.Group();
+            const corpo = new THREE.Mesh(new THREE.BoxGeometry(10, altura, 10), new THREE.MeshStandardMaterial({ color: 0x6a7a8a, roughness: 0.5, metalness: 0.3 }));
+            corpo.position.y = altura / 2; corpo.castShadow = true; corpo.receiveShadow = true; predio.add(corpo);
+
+            const janelaMat = new THREE.MeshStandardMaterial({ color: 0x88ccff, emissive: 0x4488cc, emissiveIntensity: 0.5 });
+            for (let andar = 2; andar < altura - 1; andar += 3) {
+                for (let lado = -3; lado <= 3; lado += 3) {
+                    const j1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.2), janelaMat);
+                    j1.position.set(lado, andar, 5.1); predio.add(j1);
+                    const j2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.2), janelaMat);
+                    j2.position.set(lado, andar, -5.1); predio.add(j2);
+                }
+            }
+            predio.position.set(x, 0, z); scene.add(predio);
+        }
+
+        function criarEscada(x, z, degraus) {
+            const escada = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.6 });
+            for (let i = 0; i < degraus; i++) {
+                const degrau = new THREE.Mesh(new THREE.BoxGeometry(3, 0.4, 1.2), mat);
+                degrau.position.set(0, i * 0.4 + 0.2, i * 1.2);
+                degrau.castShadow = true; degrau.receiveShadow = true; escada.add(degrau);
+            }
+            escada.position.set(x, 0, z); scene.add(escada);
+        }
+
+        let elevador, elevadorDir = 1;
+        function criarElevador(x, z) {
+            elevador = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 4), new THREE.MeshStandardMaterial({ color: 0xffaa00, metalness: 0.7, roughness: 0.3 }));
+            elevador.position.set(x, 0.5, z); elevador.castShadow = true; elevador.receiveShadow = true; scene.add(elevador);
+            
+            const guiaMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+            for (let lado = -1; lado <= 1; lado += 2) {
+                const guia = new THREE.Mesh(new THREE.BoxGeometry(0.3, 15, 0.3), guiaMat);
+                guia.position.set(x + lado * 2.2, 7.5, z); scene.add(guia);
+            }
+        }
+
+        function criarPoste(x, z) {
+            const poste = new THREE.Group();
+            const haste = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 8, 8), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+            haste.position.y = 4; haste.castShadow = true; poste.add(haste);
+            
+            const lampada = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 8), new THREE.MeshStandardMaterial({ color: 0xffffcc, emissive: 0xffdd66, emissiveIntensity: 1.5 }));
+            lampada.position.y = 8.2; poste.add(lampada);
+            
+            const luz = new THREE.PointLight(0xffdd66, 1.5, 20);
+            luz.position.set(0, 8, 0); poste.add(luz);
+            
+            poste.position.set(x, 0, z); scene.add(poste);
+        }
+
+        criarCasa(-20, -15); criarCasa(-20, 15); criarCasa(20, -20);
+        criarPredio(-35, -35, 20); criarPredio(35, -30, 25); criarPredio(35, 25, 18); criarPredio(-35, 30, 22);
+        criarEscada(0, -40, 10);
+        criarElevador(15, 0);
+        criarPoste(-10, -10); criarPoste(10, 10); criarPoste(-10, 20); criarPoste(25, -15);
+
+        // ========== 4. O PERSONAGEM (MAX STEEL) ==========
+        const player = new THREE.Group();
+        
+        // Materiais
+        const matPreto = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.8, roughness: 0.2 });
+        const matPrata = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.9, roughness: 0.3 });
+        const matCiano = new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: 2.0 });
+
+        // Torso (Cápsula)
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(1, 1.5, 4, 8), matPreto);
+        torso.position.y = 2.5; torso.castShadow = true; player.add(torso);
+
+        // Detalhe do peito (Energia Ciano)
+        const peito = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.2, 0.2), matCiano);
+        peito.position.set(0, 2.8, 0.9); player.add(peito);
+
+        // Cabeça
+        const cabeca = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 16), matPreto);
+        cabeca.position.y = 4.2; cabeca.castShadow = true; player.add(cabeca);
+
+        // Visor (Olhos)
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.2, 0.2), matCiano);
+        visor.position.set(0, 4.25, 0.5); player.add(visor);
+
+        // Braços (Grupos para animação)
+        const bracoEsq = new THREE.Group(); bracoEsq.position.set(-1.2, 3.5, 0);
+        const bracoDir = new THREE.Group(); bracoDir.position.set(1.2, 3.5, 0);
+        
+        function criarBraco() {
+            const b = new THREE.Group();
+            const superior = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1, 4, 8), matPreto);
+            superior.position.y = -0.8; superior.castShadow = true; b.add(superior);
+            const punho = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), matPrata);
+            punho.position.y = -1.8; punho.castShadow = true; b.add(punho);
+            const luzMao = new THREE.PointLight(0x00ffff, 1, 5);
+            luzMao.position.y = -1.8; b.add(luzMao);
+            return b;
+        }
+        bracoEsq.add(criarBraco()); bracoDir.add(criarBraco());
+        player.add(bracoEsq); player.add(bracoDir);
+
+        // Pernas (Grupos para animação)
+        const pernaEsq = new THREE.Group(); pernaEsq.position.set(-0.5, 1.5, 0);
+        const pernaDir = new THREE.Group(); pernaDir.position.set(0.5, 1.5, 0);
+
+        function criarPerna() {
+            const p = new THREE.Group();
+            const coxa = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1, 4, 8), matPreto);
+            coxa.position.y = -0.7; coxa.castShadow = true; p.add(coxa);
+            const pe = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 1), matPrata);
+            pe.position.set(0, -1.5, 0.2); pe.castShadow = true; p.add(pe);
+            return p;
+        }
+        pernaEsq.add(criarPerna()); pernaDir.add(criarPerna());
+        player.add(pernaEsq); player.add(pernaDir);
+
+        // Posição inicial do jogador
+        player.position.set(0, 0, 10);
+        scene.add(player);
+
+        // ========== 5. VARIÁVEIS DE CONTROLE ==========
+        let andando = false;
+        let velocidade = 0.15;
+        let cameraYaw = 0; // Rotação da câmera
+        let cameraPitch = 0.3;
+        let cameraDist = 10;
+        
+        let joyX = 0; let joyY = 0; // Direção do joystick
+
+        // ========== 6. CONTROLES DE TOQUE (Joystick + Câmera) ==========
+        const zone = document.getElementById('joystick-zone');
+        const stick = document.getElementById('joystick-stick');
+        let joyActive = false;
+        let joyCenter = { x: 0, y: 0 };
+
+        // Área do Joystick (Esquerda)
+        zone.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            joyActive = true;
+            const rect = zone.getBoundingClientRect();
+            joyCenter = { x: rect.left + rect.width/2, y: rect.top + rect.height/2 };
+        });
+
+        // Arrastar para girar câmera (Direita da tela)
+        let lookActive = false; let lastX = 0; let lastY = 0;
+        
+        document.body.addEventListener('touchstart', (e) => {
+            // Se o toque for fora do joystick, ativa a câmera
+            if (e.target === renderer.domElement) {
+                lookActive = true;
+                lastX = e.touches[0].clientX;
+                lastY = e.touches[0].clientY;
+            }
+        }, { passive: false });
+
+        document.body.addEventListener('touchmove', (e) => {
+            for (let i = 0; i < e.touches.length; i++) {
+                const t = e.touches[i];
+                // Se está mexendo o joystick
+                if (joyActive && t.clientX < window.innerWidth / 2) {
+                    const dx = t.clientX - joyCenter.x;
+                    const dy = t.clientY - joyCenter.y;
+                    const dist = Math.min(Math.sqrt(dx*dx + dy*dy), 40); // Limite do joystick
+                    const angle = Math.atan2(dy, dx);
+                    
+                    stick.style.transform = `translate(${Math.cos(angle)*dist}px, ${Math.sin(angle)*dist}px)`;
+                    
+                    // Normaliza para -1 a 1
+                    joyX = (Math.cos(angle) * dist) / 40;
+                    joyY = (Math.sin(angle) * dist) / 40;
+                    andando = true;
+                }
+                // Se está mexendo a câmera
+                else if (lookActive && t.clientX > window.innerWidth / 2) {
+                    cameraYaw -= (t.clientX - lastX) * 0.01;
+                    cameraPitch -= (t.clientY - lastY) * 0.01;
+                    cameraPitch = Math.max(0.1, Math.min(1.0, cameraPitch)); // Limita olhar
+                    lastX = t.clientX;
+                    lastY = t.clientY;
+                }
+            }
+        }, { passive: false });
+
+        document.body.addEventListener('touchend', (e) => {
+            if (e.touches.length === 0) {
+                joyActive = false; lookActive = false;
+                stick.style.transform = `translate(0px, 0px)`;
+                joyX = 0; joyY = 0;
+                andando = false;
+            }
+        });
+
+        // ========== 7. LOOP DE ANIMAÇÃO ==========
+        let tempo = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+            tempo += 0.1;
+
+            // --- Elevador ---
+            if (elevador) {
+                elevador.position.y += elevadorDir * 0.05;
+                if (elevador.position.y > 12) elevadorDir = -1;
+                if (elevador.position.y < 0.5) elevadorDir = 1;
+            }
+
+            // --- Movimento do Jogador ---
+            if (andando && (joyX !== 0 || joyY !== 0)) {
+                // Direção baseada na câmera
+                const forward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw)).normalize();
+                const right = new THREE.Vector3(Math.cos(cameraYaw), 0, -Math.sin(cameraYaw)).normalize();
+
+                // Junta as direções do joystick
+                const moveDir = new THREE.Vector3()
+                    .addScaledVector(forward, -joyY) // -joyY porque joyY é invertido
+                    .addScaledVector(right, joyX);
+
+                if (moveDir.length() > 0) {
+                    moveDir.normalize();
+                    player.position.addScaledVector(moveDir, velocidade);
+                    
+                    // Rotação do personagem (olhar para onde anda)
+                    const targetRot = Math.atan2(moveDir.x, moveDir.z);
+                    let diff = targetRot - player.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    player.rotation.y += diff * 0.2;
+
+                    // Animação de andar
+                    bracoEsq.rotation.x = Math.sin(tempo) * 0.5;
+                    bracoDir.rotation.x = -Math.sin(tempo) * 0.5;
+                    pernaEsq.rotation.x = -Math.sin(tempo) * 0.5;
+                    pernaDir.rotation.x = Math.sin(tempo) * 0.5;
+                }
+            } else {
+                // Voltar à pose neutra
+                bracoEsq.rotation.x = THREE.MathUtils.lerp(bracoEsq.rotation.x, 0, 0.1);
+                bracoDir.rotation.x = THREE.MathUtils.lerp(bracoDir.rotation.x, 0, 0.1);
+                pernaEsq.rotation.x = THREE.MathUtils.lerp(pernaEsq.rotation.x, 0, 0.1);
+                pernaDir.rotation.x = THREE.MathUtils.lerp(pernaDir.rotation.x, 0, 0.1);
+            }
+
+            // --- Câmera em Terceira Pessoa (Seguindo o Player) ---
+            const targetCamPos = new THREE.Vector3();
+            
+            // Posição relativa à câmera (atrás do personagem)
+            targetCamPos.x = player.position.x + Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+            targetCamPos.y = player.position.y + Math.sin(cameraPitch) * cameraDist + 2;
+            targetCamPos.z = player.position.z + Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+
+            // Suavização da câmera
+            camera.position.lerp(targetCamPos, 0.15);
+            camera.lookAt(player.position.x, player.position.y + 2.5, player.position.z);
+
+            renderer.render(scene, camera);
+        }
+
+        // ========== 8. RESIZE ==========
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Iniciar
+        animate();
+    </script>
+</body>
+</html>
